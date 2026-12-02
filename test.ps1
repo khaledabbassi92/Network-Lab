@@ -1,18 +1,42 @@
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
+
 $failures = 0
+$ErrorActionPreference = "Stop"
+$root = $PSScriptRoot
+$failures = 0
+
+# Reset policies before baseline testing
+kubectl delete -f "$root\manifests\30-policies\default-deny.yaml" --ignore-not-found
+if ($LASTEXITCODE -ne 0) { throw "Failed to remove default-deny policy" }
+
+kubectl delete -f "$root\manifests\30-policies\allow-client-to-web.yaml" --ignore-not-found
+if ($LASTEXITCODE -ne 0) { throw "Failed to remove allow policy" }
+
+Start-Sleep -Seconds 3
 
 function Test-Access {
     param([string]$Client, [bool]$ShouldConnect, [string]$Phase)
 
-    kubectl exec "deploy/$Client" -n calico-test -- wget -qO- -T 3 http://web *> $null
-    $connected = ($LASTEXITCODE -eq 0)
-    $pass = ($connected -eq $ShouldConnect)
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
 
+    try {
+        $null = & kubectl exec "deploy/$Client" -n calico-test -- wget -qO- -T 3 http://web 2>$null
+        $connected = ($LASTEXITCODE -eq 0)
+    }
+    finally {
+        $ErrorActionPreference = $previousPreference
+    }
+
+    $pass = ($connected -eq $ShouldConnect)
     $status = if ($pass) { "PASS" } else { "FAIL" }
+
     Write-Host "[$status] $Phase : $Client -> web (connected=$connected, expected=$ShouldConnect)"
+
     if (-not $pass) { $script:failures++ }
 }
+
 
 Write-Host "`n== Phase 1: baseline ==" -ForegroundColor Cyan
 Test-Access "client-ok" $true "baseline"
